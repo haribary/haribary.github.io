@@ -423,12 +423,13 @@ function loadFinalBoard() {
   serverApi.board().then((board) => showFinalBoard(board));
 }
 
-// The board on the results screen. A first result that is not on it yet
-// (no name given, or the name was refused) gets the form to add one.
+// The board on the results screen. A first result that has not been put on
+// it yet (no name given, or the name was refused) gets the form to add one.
 function showFinalBoard(board, nameError) {
   if (state.phase !== "final") return;
   renderBoard($("#finalBoard"), board);
-  const canAdd = !!board && !board.you && !practice && !!store.get();
+  const posted = !!board && (board.posted ?? !!board.you); // a server that sends no `posted` only tells of today's game
+  const canAdd = !!board && !posted && !practice && !!store.get();
   $("#addName").hidden = !canAdd;
   if (!canAdd) return;
   const field = $("#addNameInput");

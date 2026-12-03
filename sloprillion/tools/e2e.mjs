@@ -351,6 +351,45 @@ try {
     await shot("e2e-final-board");
     const tally = await apiGet(`/v1/dist?date=${round.date}`);
     check("adding a name did not count the player twice", tally.players === 2, `players ${tally.players}`);
+
+    // The same browser comes back on other days (rounds two and three, each under
+    // its own date). It keeps one row on the board: its best game of any day.
+    const { default: round3 } = await import(new globalThis.URL("src/rounds/003.js", root).href);
+    const plain = (p) => p.answers.filter((x) => /^[A-Za-z0-9 ]+$/.test(x.a));
+    const bestOf = (p) => plain(p).reduce((m, x) => (x.pts > m.pts ? x : m));
+    const worstOf = (p) => plain(p).reduce((m, x) => (x.pts < m.pts ? x : m));
+    const sum = (list) => list.reduce((s, x) => s + x.pts, 0);
+    const rowsOf = (id) => ev(`[...document.querySelectorAll('#${id} .lb-rows li:not(.open):not(.lb-gap)')].map((li) => ({ name: li.querySelector('.lb-name').firstChild.textContent, me: li.classList.contains('me'), title: li.title }))`);
+    const playDay = async (day, name, picks) => {
+      await send("Page.navigate", { url: PAGE.replace("day=1", `day=${day}`) });
+      await sleep(2000);
+      const intro = await rowsOf("introBoard");
+      await ev(`document.querySelector('#playerName').value = ${JSON.stringify(name)}`);
+      await ev("document.querySelector('#startBtn').click()");
+      await sleep(400);
+      for (const pick of picks) {
+        await ev("document.querySelector('#answer').value = ''");
+        await type(pick.a);
+        await enter();
+        await sleep(1700);
+        await ev("document.querySelector('#nextBtn').click()");
+        await sleep(350);
+      }
+      await sleep(900);
+      return intro;
+    };
+    const better = round2.prompts.map(bestOf), worse = round3.prompts.map(worstOf);
+    const before = await playDay(2, "Came Back", better);
+    check("a returning player's row from an earlier day is marked on the intro board", before.length === 2 && before.filter((r) => r.me).length === 1 && before.find((r) => r.me).name === "Late Joiner", JSON.stringify(before));
+    const risen = await rowsOf("finalBoard");
+    check("a better game on another day takes the player's row, under that day's name", (await screen()) === "final" && risen.length === 2 && risen.filter((r) => r.me).length === 1 && risen.find((r) => r.me).name === "Came Back" && risen.find((r) => r.me).title === `${sum(better)} of 700 points` && await ev("document.querySelector('#addName').hidden"), JSON.stringify(risen));
+    await playDay(3, "", worse);
+    const kept = await rowsOf("finalBoard");
+    check("a worse game without a name leaves the row alone, and is still offered the name form", (await screen()) === "final" && sum(worse) < sum(better) && kept.length === 2 && kept.find((r) => r.me)?.name === "Came Back" && await ev("!document.querySelector('#addName').hidden"), JSON.stringify(kept));
+    await addName("Third Day");
+    const still = await rowsOf("finalBoard");
+    check("naming the worse game adds no second row for the player", still.length === 2 && still.filter((r) => r.me).length === 1 && still.find((r) => r.me).name === "Came Back" && still.find((r) => r.me).title === `${sum(better)} of 700 points` && await ev("document.querySelector('#addName').hidden"), JSON.stringify(still));
+    await shot("e2e-returning-board");
     await ev("localStorage.clear()");
   }
 

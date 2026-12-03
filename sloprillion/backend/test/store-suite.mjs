@@ -115,21 +115,37 @@ export function storeSuite(name, makeStore) {
     assert.deepEqual(await s.getBoardTop("2036-" + uniq(), 10), []);
   });
 
-  test(`${name}: every entry is also on the all-time board, one per day played`, async () => {
-    const s = await makeStore(), a = "2037-" + uniq(), b = "2037-" + uniq(), sess = "sess" + uniq();
-    await s.finishSession(a, sess, 310);
-    await s.finishSession(b, sess, 420);
-    const first = (await s.postBoard(a, sess, "DayOne", 1000)).entry;
-    const second = (await s.postBoard(b, sess, "DayTwo", 2000)).entry;
-    assert.deepEqual(await s.getBoardTop(a, 10), [first]);
-    assert.deepEqual(await s.getBoardTop(b, 10), [second]);
+  test(`${name}: the all-time board holds one entry per session, its best game of any day`, async () => {
+    const s = await makeStore(), sess = "sess" + uniq(), other = "sess" + uniq();
+    const days = ["a", "b", "c", "d"].map(() => "2037-" + uniq());
+    const mine = async () => (await s.getBoardTop(ALL_TIME, 1000)).filter((e) => e.key.endsWith("#" + sess));
+    const post = async (d, who, score, label, at) => {
+      await s.finishSession(d, who, score);
+      return (await s.postBoard(d, who, label, at)).entry;
+    };
+    assert.equal(await s.getBoardBest(sess), null);
+    const first = await post(days[0], sess, 310, "DayOne", 1000);
+    assert.deepEqual(await mine(), [first]);
+    assert.deepEqual(await s.getBoardBest(sess), first);
+    // A better game takes the session's place on the board.
+    const better = await post(days[1], sess, 420, "DayTwo", 2000);
+    assert.deepEqual(await mine(), [better]);
+    assert.deepEqual(await s.getBoardBest(sess), better);
+    // A worse one, or an equal one played later, does not.
+    const worse = await post(days[2], sess, 100, "DayThree", 3000);
+    const equal = await post(days[3], sess, 420, "DayFour", 4000);
+    assert.deepEqual(await mine(), [better]);
+    assert.deepEqual(await s.getBoardBest(sess), better);
+    // Each day's own board still has that day's game.
+    assert.deepEqual(await Promise.all(days.map((d) => s.getBoardTop(d, 10))), [[first], [better], [worse], [equal]]);
+    // Another session is a row of its own, ranked among the rows on the board.
+    const rival = await post(days[0], other, 400, "Rival", 5000);
     const all = await s.getBoardTop(ALL_TIME, 1000);
-    const mine = all.filter((e) => e.key === first.key || e.key === second.key);
-    assert.deepEqual(mine, [second, first]);
-    assert.equal(await s.getBoardRank(ALL_TIME, first.key), all.findIndex((e) => e.key === first.key) + 1);
-    // Posting again changes neither board.
-    await s.postBoard(a, sess, "Renamed", 3000);
-    assert.equal((await s.getBoardTop(ALL_TIME, 1000)).filter((e) => e.name === "Renamed").length, 0);
+    assert.ok(all.findIndex((e) => e.key === better.key) < all.findIndex((e) => e.key === rival.key));
+    assert.equal(await s.getBoardRank(ALL_TIME, rival.key), all.findIndex((e) => e.key === rival.key) + 1);
+    // Posting a day again changes nothing.
+    await s.postBoard(days[0], sess, "Renamed", 6000);
+    assert.deepEqual(await mine(), [better]);
   });
 
   test(`${name}: sources count site visits, game visits and finished games per label, per day`, async () => {

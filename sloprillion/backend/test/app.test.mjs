@@ -509,8 +509,10 @@ test("a player who skipped the name can add one after finishing", async () => {
   const s = sid();
   const first = await play(ctx, s, "Bravo Charlie", "Zulu");
   assert.equal(first.board.you, null);
+  assert.equal(first.board.posted, false);
   const later = (await ctx.post("/v1/finish", { date: DATE, session: s, name: "Late" })).body;
   assert.deepEqual(later.board.you, { rank: 1, name: "Late", score: 55 });
+  assert.equal(later.board.posted, true);
   assert.equal(later.dist.players, 1, "adding a name must not count the player twice");
 });
 
@@ -552,7 +554,7 @@ test("GET /v1/board rejects a malformed session and is empty before anyone is on
   assert.equal(quiet.you, null);
 });
 
-test("the board holds every day's results; `you` is the asked day's game and `me` marks the caller's rows from any day", async () => {
+test("the board holds each player's best game of any day; `you` is the caller's row and `posted` is about the asked day", async () => {
   const store = createMemoryStore();
   let clock = Date.UTC(2030, 4, 10, 12);
   const app = createApp({ store, judge: async () => ({ valid: false }), rounds: [earlier, round], config: { boardSize: 3 }, now: () => (clock += 1000) });
@@ -561,35 +563,48 @@ test("the board holds every day's results; `you` is the asked day's game and `me
   const NEXT = "2030-05-11"; // the day after: the rounds come round again, so this is round 6
   const finish = async (date, session, name, promptId, text) => {
     await post("/v1/answer", { date, promptId, session, text });
-    return (await post("/v1/finish", { date, session, name })).body;
+    return (await post("/v1/finish", { date, session, ...(name ? { name } : {}) })).body;
   };
-  const regular = sid(), visitor = sid(), third = sid(), fourth = sid();
+  const regular = sid(), visitor = sid(), third = sid(), fourth = sid(), riser = sid();
   await finish(DATE, regular, "Regular", "p1", "Echo"); // 100
   await finish(DATE, visitor, "Visitor", "p1", "Delta Force"); // 70
   await finish(DATE, third, "Third", "p1", "Bravo Charlie"); // 40
-  clock = Date.UTC(2030, 4, 11, 12);
-  // The same browser plays the next day for 10 points: a second entry of its own, below the listed rows.
-  const next = await finish(NEXT, regular, "Regular", "old", "One");
-  assert.deepEqual(next.board.top, [
-    { rank: 1, name: "Regular", score: 100, me: true },
+  await finish(DATE, riser, "Riser", "p1", "Alpha"); // 10
+  const day1 = [
+    { rank: 1, name: "Regular", score: 100 },
     { rank: 2, name: "Visitor", score: 70 },
     { rank: 3, name: "Third", score: 40 },
-  ]);
-  assert.deepEqual(next.board.you, { rank: 4, name: "Regular", score: 10 });
-  // Asked about the first day, the same board, and `you` is that day's game.
-  assert.deepEqual(await get(DATE, regular), { date: DATE, top: next.board.top, you: { rank: 1, name: "Regular", score: 100 } });
-  // A player with nothing on the board for the asked day has no `you`, even with a row from an earlier day.
-  const before = await get(NEXT, visitor);
-  assert.equal(before.you, null);
-  assert.deepEqual(before.top[1], { rank: 2, name: "Visitor", score: 70, me: true });
-  // A new player the next day lands among the earlier days' results.
-  const late = await finish(NEXT, fourth, "Fourth", "old", "One");
+  ];
+  const mark = (rows, name) => rows.map((row) => (row.name === name ? { ...row, me: true } : row));
+  clock = Date.UTC(2030, 4, 11, 12);
+  // The same browser plays the next day for 10 points: its row stays its best game, and no second row appears.
+  const next = await finish(NEXT, regular, "Regular Again", "old", "One");
+  assert.deepEqual(next.board, { top: mark(day1, "Regular"), you: { rank: 1, name: "Regular", score: 100 }, posted: true });
+  assert.deepEqual((await get(NEXT)).top, day1);
+  // Asked about either day, the same board and the same `you`.
+  assert.deepEqual(await get(DATE, regular), { date: DATE, ...next.board });
+  // A player who has not played the asked day still has their row, and can still put that day's game up.
+  assert.deepEqual(await get(NEXT, visitor), { date: NEXT, top: mark(day1, "Visitor"), you: { rank: 2, name: "Visitor", score: 70 }, posted: false });
+  // Finished without a name: nothing changes until one is given, and then only a better game moves the row.
+  const quiet = await finish(NEXT, visitor, null, "old", "One"); // 10
+  assert.equal(quiet.board.posted, false);
+  const named = (await post("/v1/finish", { date: NEXT, session: visitor, name: "Visitor Two" })).body;
+  assert.deepEqual(named.board, { top: mark(day1, "Visitor"), you: { rank: 2, name: "Visitor", score: 70 }, posted: true });
+  // A better game the next day replaces the player's row, under the name given that day.
+  const TWO = "2030-05-12"; // round 7 again
+  clock = Date.UTC(2030, 4, 12, 12);
+  const risen = await finish(TWO, riser, "Risen", "p1", "Delta Force"); // 70, later than Visitor's 70
+  assert.deepEqual(risen.board.top, [day1[0], day1[1], { rank: 3, name: "Risen", score: 70, me: true }]);
+  assert.deepEqual(risen.board.you, { rank: 3, name: "Risen", score: 70 });
+  // Below the listed rows, a player is still told where they stand, counted in players.
+  assert.deepEqual((await get(TWO, third)).you, { rank: 4, name: "Third", score: 40 });
+  const late = await finish(TWO, fourth, "Fourth", "p1", "Alpha"); // 10
   assert.deepEqual(late.board.you, { rank: 5, name: "Fourth", score: 10 });
-  assert.deepEqual((await get(NEXT)).top.map((row) => [row.rank, row.name, row.score]), [[1, "Regular", 100], [2, "Visitor", 70], [3, "Third", 40]]);
-  // The owner's view of a day still lists only that day's names.
+  // The owner's view of a day still lists that day's names.
   const store2 = (date) => store.getBoardTop(date, 10).then((rows) => rows.map((row) => row.name));
-  assert.deepEqual(await store2(DATE), ["Regular", "Visitor", "Third"]);
-  assert.deepEqual(await store2(NEXT), ["Regular", "Fourth"]);
+  assert.deepEqual(await store2(DATE), ["Regular", "Visitor", "Third", "Riser"]);
+  assert.deepEqual(await store2(NEXT), ["Regular Again", "Visitor Two"]);
+  assert.deepEqual(await store2(TWO), ["Risen", "Fourth"]);
 });
 
 // ---- visits, sources and the owner's stats ----

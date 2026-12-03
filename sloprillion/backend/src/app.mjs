@@ -156,22 +156,26 @@ export function createApp({ store, judge, rounds, now = Date.now, config = {} })
   }
 
   // The leaderboard as a client sees it: the top rows of the all-time board,
-  // which holds every day's entries, and where this session's game of `date`
-  // stands if it is on the board. Board keys hold session ids, so they stay
-  // here; `me` marks the caller's own rows, from any day, instead.
+  // which holds each session's best game of any day, where this session's
+  // own entry stands (`you`), and whether its game of `date` has been put on
+  // the board under a name (`posted`), which it can be without being the
+  // session's best. Board keys hold session ids, so they stay here; `me`
+  // marks the caller's own row instead.
   async function boardFor(date, session) {
-    const [top, mine] = await Promise.all([
+    const [top, best, today] = await Promise.all([
       store.getBoardTop(ALL_TIME, cfg.boardSize),
+      session ? store.getBoardBest(session) : null,
       session ? store.getBoardEntry(date, session) : null,
     ]);
     let you = null;
-    if (mine) {
-      const at = top.findIndex((x) => x.key === mine.key);
-      you = { rank: at >= 0 ? at + 1 : await store.getBoardRank(ALL_TIME, mine.key), name: mine.name, score: mine.score };
+    if (best) {
+      const at = top.findIndex((x) => x.key === best.key);
+      you = { rank: at >= 0 ? at + 1 : await store.getBoardRank(ALL_TIME, best.key), name: best.name, score: best.score };
     }
     return {
       top: top.map((x, i) => ({ rank: i + 1, name: x.name, score: x.score, ...(session && ownsBoardKey(session, x.key) ? { me: true } : {}) })),
       you,
+      posted: !!today,
     };
   }
 
@@ -446,9 +450,10 @@ export function createApp({ store, judge, rounds, now = Date.now, config = {} })
     let below = 0;
     for (let i = 0; i < bucket; i++) below += dist.counts[i];
     const ahead = dist.players ? (below + dist.counts[bucket] / 2) / dist.players : 0;
-    // A name puts the day's game on the leaderboard, once. Finishing again
-    // with a name is how a player who skipped it, or whose name was refused,
-    // gets on the board later; the score is always the one first stored.
+    // A name puts the day's game up for the leaderboard, once: it takes the
+    // player's place there if it is their best. Finishing again with a name
+    // is how a player who skipped it, or whose name was refused, gets on the
+    // board later; the score is always the one first stored.
     let nameError;
     if (b.name != null && b.name !== "") {
       const name = cleanName(b.name);

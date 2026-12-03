@@ -5,7 +5,8 @@
 //   S#<date>#<session>  FIN                 score, ttl            (written once: "finish once")
 //                                           + name, bkey once the session is on the leaderboard
 //   L#<date>            <board key>         name, score, ttl      (the day's leaderboard, best first; see boardKey)
-//   L#ALL               <board key>         name, score, date     (every day's entries: the board players see; kept for good)
+//   L#ALL               <board key>         name, score, date     (the board players see: one entry per session, its best game; kept for good)
+//   L#ALL#<session>     BEST                bkey, name, score, date  (which L#ALL entry is that session's)
 //   V#<vk>              <normalised text>   verdict cache: valid, canonical, pts, why, text, at
 //   C#<date>            <promptId>#<canon>  name, n               (accepted-answer counters)
 //   B#<date>            JUDGE               n, ttl                (daily judge budget)
@@ -37,6 +38,7 @@ export async function createDynamoStore({ tableName, client, now = Date.now, all
   const isCondFail = (e) => e?.name === "ConditionalCheckFailedException";
   const sKey = (date, session, sk) => M({ pk: `S#${date}#${session}`, sk });
   const boardPk = (board) => `L#${board === ALL_TIME ? allTimeBoard : board}`; // a date, or ALL_TIME
+  const bestPk = (session) => `${boardPk(ALL_TIME)}#${session}`;
 
   async function get(key, consistent = false) {
     const r = await send(new ddb.GetItemCommand({ TableName, Key: key, ConsistentRead: consistent }));
@@ -175,41 +177,61 @@ export async function createDynamoStore({ tableName, client, now = Date.now, all
       return { counts, players: (it && it.players) || 0 };
     },
 
-    // Name the FIN item (only if it has no name yet) and add the leaderboard
-    // items, the day's and the all-time one, in one transaction, so a day's
-    // game is on each board at most once. The all-time item carries no ttl.
+    // Name the FIN item (only if it has no name yet) and add the day's
+    // leaderboard item in one transaction, so a day's game is on its board at
+    // most once. If the game beats the session's entry on the all-time board,
+    // the same transaction swaps that entry for this one: the BEST item says
+    // which entry is the session's, and the swap goes through only while it
+    // still says so. All-time items carry no ttl.
     async postBoard(date, session, name, at) {
       const fin = await get(sKey(date, session, "FIN"), true);
       if (!fin) return null;
       if (fin.bkey) return { first: false, entry: { name: fin.name, score: fin.score, key: fin.bkey } };
       const key = boardKey(fin.score, at, session);
-      try {
-        await send(new ddb.TransactWriteItemsCommand({
-          TransactItems: [
-            { Update: {
-              TableName,
-              Key: sKey(date, session, "FIN"),
-              UpdateExpression: "SET #name = :name, bkey = :key",
-              ConditionExpression: "attribute_exists(pk) AND attribute_not_exists(bkey)",
-              ExpressionAttributeNames: { "#name": "name" },
-              ExpressionAttributeValues: M({ ":name": name, ":key": key }),
-            } },
-            { Put: { TableName, Item: M({ pk: boardPk(date), sk: key, name, score: fin.score, ttl: ttl() }) } },
-            { Put: { TableName, Item: M({ pk: boardPk(ALL_TIME), sk: key, name, score: fin.score, date }) } },
-          ],
-        }));
-        return { first: true, entry: { name, score: fin.score, key } };
-      } catch (e) {
-        if (e?.name !== "TransactionCanceledException") throw e;
-        const again = await get(sKey(date, session, "FIN"), true);
-        if (!again?.bkey) throw e;
-        return { first: false, entry: { name: again.name, score: again.score, key: again.bkey } };
+      for (let tries = 1; ; tries++) {
+        const prior = await get(M({ pk: bestPk(session), sk: "BEST" }), true);
+        const items = [
+          { Update: {
+            TableName,
+            Key: sKey(date, session, "FIN"),
+            UpdateExpression: "SET #name = :name, bkey = :key",
+            ConditionExpression: "attribute_exists(pk) AND attribute_not_exists(bkey)",
+            ExpressionAttributeNames: { "#name": "name" },
+            ExpressionAttributeValues: M({ ":name": name, ":key": key }),
+          } },
+          { Put: { TableName, Item: M({ pk: boardPk(date), sk: key, name, score: fin.score, ttl: ttl() }) } },
+        ];
+        if (!prior || key < prior.bkey) {
+          items.push({ Put: { TableName, Item: M({ pk: boardPk(ALL_TIME), sk: key, name, score: fin.score, date }) } });
+          if (prior) items.push({ Delete: { TableName, Key: M({ pk: boardPk(ALL_TIME), sk: prior.bkey }) } });
+          items.push({ Put: {
+            TableName,
+            Item: M({ pk: bestPk(session), sk: "BEST", bkey: key, name, score: fin.score, date }),
+            ...(prior
+              ? { ConditionExpression: "bkey = :was", ExpressionAttributeValues: M({ ":was": prior.bkey }) }
+              : { ConditionExpression: "attribute_not_exists(pk)" }),
+          } });
+        }
+        try {
+          await send(new ddb.TransactWriteItemsCommand({ TransactItems: items }));
+          return { first: true, entry: { name, score: fin.score, key } };
+        } catch (e) {
+          if (e?.name !== "TransactionCanceledException") throw e;
+          const again = await get(sKey(date, session, "FIN"), true);
+          if (again?.bkey) return { first: false, entry: { name: again.name, score: again.score, key: again.bkey } };
+          if (tries >= 3) throw e; // otherwise the session's best moved under us: read it again
+        }
       }
     },
 
     async getBoardEntry(date, session) {
       const fin = await get(sKey(date, session, "FIN"), true);
       return fin?.bkey ? { name: fin.name, score: fin.score, key: fin.bkey } : null;
+    },
+
+    async getBoardBest(session) {
+      const it = await get(M({ pk: bestPk(session), sk: "BEST" }), true);
+      return it ? { name: it.name, score: it.score, key: it.bkey } : null;
     },
 
     // `board` is a date, or ALL_TIME.

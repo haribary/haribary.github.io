@@ -112,8 +112,9 @@ export function createApi(date, query) {
       return null;
     },
 
-    // The leaderboard ({ top, you }): the best results of any day, with this
-    // player's own rows marked and where today's game stands, or null.
+    // The leaderboard ({ top, you, posted }): each player's best game of any
+    // day, with this player's own row marked, where it stands, and whether
+    // today's game has been put on the board under a name; or null.
     async board() {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 8000);

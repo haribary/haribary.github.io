@@ -12,13 +12,14 @@ export const boardKey = (score, at, session) =>
 // Whether a board key is one of this session's (a session id holds no "#").
 export const ownsBoardKey = (session, key) => key.endsWith("#" + session);
 
-// Every entry goes on two boards: its day's, and this one, which holds every
-// day's entries and is the board players see.
+// Every entry goes on its day's board. This one, the board players see, holds
+// one entry per session: the best game it has put a name to, on any day.
 export const ALL_TIME = "ALL";
 
 export function createMemoryStore() {
   const boards = new Map(); // board (a date, or ALL_TIME) -> Map(board key -> { name, score, key })
-  const named = new Map(); // "date|session" -> the entry that day's game went on the boards as
+  const named = new Map(); // "date|session" -> the entry that day's game went on its day's board as
+  const best = new Map(); // session -> its entry on the all-time board
   const states = new Map(); // "date|session|pid" -> { attempts, judgeCalls, locked, a, pts }
   const verdicts = new Map(); // "vk|key" -> verdict
   const budget = new Map(); // date -> calls
@@ -109,10 +110,12 @@ export function createMemoryStore() {
       return h ? { counts: [...h.b], players: h.players } : { counts: new Array(BUCKETS).fill(0), players: 0 };
     },
 
-    // Put a day's finished session on the leaderboards (the day's own and the
-    // all-time one) under a name. Once per session per day: the first name
-    // stays. Returns { first, entry } with entry as { name, score, key }, or
-    // null if the session has not finished.
+    // Put a day's finished session on its day's leaderboard under a name. Once
+    // per session per day: the first name stays. The all-time board takes the
+    // entry too if it beats the one the session has there, which it replaces
+    // (an equal score does not: the earlier game stays). Returns
+    // { first, entry } with entry as { name, score, key }, or null if the
+    // session has not finished.
     async postBoard(date, session, name, at) {
       const fk = `${date}|${session}`;
       if (!finished.has(fk)) return null;
@@ -120,15 +123,26 @@ export function createMemoryStore() {
       const score = finished.get(fk);
       const entry = { name, score, key: boardKey(score, at, session) };
       named.set(fk, entry);
-      for (const board of [date, ALL_TIME]) {
-        if (!boards.has(board)) boards.set(board, new Map());
-        boards.get(board).set(entry.key, entry);
+      const on = (board) => boards.get(board) || boards.set(board, new Map()).get(board);
+      on(date).set(entry.key, entry);
+      const prior = best.get(session);
+      if (!prior || entry.key < prior.key) {
+        if (prior) on(ALL_TIME).delete(prior.key);
+        on(ALL_TIME).set(entry.key, entry);
+        best.set(session, entry);
       }
       return { first: true, entry: { ...entry } };
     },
 
+    // The entry a day's game went on its day's board as, or null.
     async getBoardEntry(date, session) {
       const entry = named.get(`${date}|${session}`);
+      return entry ? { ...entry } : null;
+    },
+
+    // The session's entry on the all-time board, or null.
+    async getBoardBest(session) {
+      const entry = best.get(session);
       return entry ? { ...entry } : null;
     },
 
