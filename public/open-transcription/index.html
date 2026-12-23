@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>Open transcription</title>
+<meta name="description" content="Record a conversation and read it back as it is spoken, with the sound errors and word errors of the main speaker marked. A research demo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..800&family=Noto+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+
+<!-- Open transcription alone, with no account: the public page (server/site.py builds it into a site of its own),
+     also at /app/open.html on the live server. The same recording as the app's Open transcription session. -->
+<body class="open">
+<main class="open-sheet">
+
+  <header class="open-head">
+    <div>
+      <h1>Open transcription</h1>
+      <p class="open-lede">Press record and talk. The words appear as they are spoken, and the sound errors and word errors of the person who talks most are marked. Anyone else is shown in grey.</p>
+    </div>
+    <span class="demo" id="state" role="status">…</span>
+  </header>
+
+  <section class="card tx open-tx" aria-label="Transcript">
+    <div class="card-head">
+      <dl class="stats open-stats" id="stats"></dl>
+      <button class="tx-status" id="txStatus" aria-live="polite" disabled></button>
+    </div>
+    <div class="tx-grid is-flow">
+      <div class="toks is-flow" id="toks"></div>
+    </div>
+    <div class="wave is-empty" id="waveRow">
+      <button class="icon-btn play" id="playBtn" aria-label="Play the recording"></button>
+      <canvas id="wave" aria-label="The recording. Click to move through it."></canvas>
+      <span class="wave-t" id="waveT"></span>
+    </div>
+  </section>
+
+  <footer class="open-foot">
+    <p class="open-note" id="note"></p>
+    <div class="open-rec">
+      <span class="rec-t" id="recT"></span>
+      <button class="rec" id="recBtn" aria-pressed="false" aria-label="Record" title="Record (Space)"><i></i></button>
+    </div>
+  </footer>
+
+</main>
+
+<div class="pop" id="pop" role="dialog" aria-label="Label details" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="config.js"></script>
+<script src="data/labels.js"></script>
+<script src="data/qab.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/scoring.js"></script>
+<script src="js/label-view.js"></script>
+<script src="js/transcript.js"></script>
+<script src="js/live.js"></script>
+<script src="js/open.js"></script>
+</body>
+</html>
