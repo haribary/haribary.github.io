@@ -10,6 +10,7 @@
      end(msg, audio)      analysis finished; audio = { chunks, rate, env } for playback
      error(text)
      busy(text)           a public server is recording for as many visitors as it takes: nothing was started
+     translation(msg)     lines of the transcript in another language (optional; an item with "translate")
      lost()               the connection closed mid-recording (optional; without it, error(text) is called)
    The mic must be reached over localhost or HTTPS (e.g. an SSH port forward). The server is the one that serves
    the page, or window.PPA_SERVER when the page is hosted elsewhere (open.html on the public site). */
@@ -162,6 +163,8 @@
         h.end(m, this.capture);
       } else if (m.type === 'error') {
         h.error(m.message);
+      } else if (m.type === 'translation') {
+        if (h.translation) h.translation(m);
       } else if (m.type === 'busy') {
         this.h = null;
         if (this.node) this.node.port.postMessage({ on: false });

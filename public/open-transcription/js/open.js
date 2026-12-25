@@ -3,6 +3,10 @@
    Open transcription session in the app does (js/app.js sends the same item). The transcript is the app's own
    (js/transcript.js, js/label-view.js, data/labels.js): this file only records, draws and plays back.
 
+   Spanish mode (the Español button, or #es in the address): the item says the speech is Spanish and asks for its
+   English translation. The words, the speakers and the marks are the same pipeline in Spanish (server/lang.py); the
+   translation arrives line by line as the words are committed (server/translate.py) and is shown under the transcript.
+
    The server is the one that serves the page, or window.PPA_SERVER (config.js) on the public site. A public server
    records for a few visitors at once and for a few minutes each (its /health says so: `public`). Nothing is kept:
    the recording lives in this tab until it is closed or another one is made. */
@@ -25,10 +29,19 @@
     pop: null,
     seen: new Set(),
     labSeen: new Set(),
+    es: location.hash === '#es',      // Spanish mode: what the next recording will be
   };
+  // A recording's translation: lines that will not change, and the last ones, which still do.
+  const noLines = () => ({ closed: [], open: [], error: null });
+  S.s.tr = noLines();
   const el = { state: $('#state'), toks: $('#toks'), stats: $('#stats'), status: $('#txStatus'), note: $('#note'),
     recBtn: $('#recBtn'), recT: $('#recT'), waveRow: $('#waveRow'), wave: $('#wave'), waveT: $('#waveT'),
-    playBtn: $('#playBtn'), pop: $('#pop'), box: $('#toks').parentElement };
+    playBtn: $('#playBtn'), pop: $('#pop'), box: $('#toks').parentElement, lede: $('#lede'), langBtn: $('#langBtn'),
+    trCard: $('#trCard'), trBody: $('#trBody'), trStatus: $('#trStatus') };
+  const LEDE = {
+    en: el.lede.textContent,
+    es: 'Spanish mode: press record and speak Spanish. The words appear as they are spoken, with the sound errors and word errors of the person who talks most marked, and the English translation follows below.',
+  };
 
   // ── the server ─────────────────────────────────────────────────
   // What the page can do right now, from /health: { ok, text (the badge), why (shown when record is pressed) }.
@@ -67,10 +80,85 @@
     el.note.innerHTML = [
       'A research demo, not a medical device.',
       'The sound goes to our server to be written down and is not kept.',
-      h && h.llm_available ? 'The words, not the sound, are sent to OpenAI to be marked.' : '',
+      h && h.llm_available ? `The words, not the sound, are sent to OpenAI to be marked${S.es ? ' and translated' : ''}.` : '',
       max ? `A recording is up to ${span(max)} long.` : '',
       'Record only people who have agreed to it.',
     ].filter(Boolean).map(esc).join(' ');
+    renderMode();
+  }
+
+  // ── Spanish mode ───────────────────────────────────────────────
+  const canSpanish = () => !!(S.health && (S.health.languages || []).includes('es'));
+
+  function renderMode() {
+    // The button is offered once the server says it takes Spanish (an older server does not).
+    el.langBtn.hidden = !canSpanish() && !S.es;
+    el.langBtn.setAttribute('aria-pressed', String(S.es));
+    el.langBtn.disabled = !!S.rec || !canSpanish();
+    el.lede.textContent = LEDE[S.es ? 'es' : 'en'];
+    const tr = S.s.tr;
+    el.trCard.hidden = !(S.es || tr.closed.length || tr.open.length);
+  }
+
+  function setSpanish(on) {
+    if (S.rec) return;
+    S.es = on;
+    history.replaceState(null, '', on ? '#es' : location.pathname + location.search);
+    renderState(); renderTokens(); renderLines();
+  }
+
+  // Who a line belongs to, by the words it covers, named as the transcript names its turns (js/transcript.js).
+  const side = (u) => u.speaker || (u.voice ? `voice:${u.voice}` : null);
+  function wordsOf(line) {
+    return S.s.recs.filter((r) => r.ui.kind === 'word' && r.ui.rid >= line.from && r.ui.rid <= line.to);
+  }
+  function whoOf(line, sides, voices) {
+    const n = new Map();
+    wordsOf(line).forEach((r) => { const k = side(r.ui); if (k) n.set(k, (n.get(k) || 0) + 1); });
+    const top = [...n.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (!top || sides.size < 2) return { key: top ? top[0] : null, name: '' };
+    const k = top[0];
+    return { key: k, name: k === 'other' ? 'Other' : k === 'patient' ? 'Patient' : `Speaker ${voices.indexOf(k.slice(6)) + 1}` };
+  }
+
+  function renderLines() {
+    const tr = S.s.tr;
+    renderMode();
+    if (el.trCard.hidden) return;
+    const lines = [...tr.closed.map((l) => ({ ...l, open: false })), ...tr.open.map((l) => ({ ...l, open: true }))];
+    const words = S.s.recs.filter((r) => r.ui.kind === 'word');
+    const sides = new Set(words.map((r) => side(r.ui)).filter(Boolean));
+    const voices = [...new Set(S.s.recs.map((r) => r.ui.voice).filter(Boolean))];
+    const atEnd = el.trBody.scrollHeight - el.trBody.scrollTop - el.trBody.clientHeight < 60;
+    let last = null;
+    el.trBody.innerHTML = lines.map((l) => {
+      const who = whoOf(l, sides, voices);
+      const head = who.name && who.key !== last ? `<span class="tr-who">${esc(who.name)}</span>` : '';
+      last = who.key;
+      // A line still being said ends in an ellipsis; a new speaker's first line starts with a capital.
+      let text = l.open && S.rec ? `${l.text.replace(/[.…]+$/, '')}…` : l.text;
+      if (head) text = text.charAt(0).toUpperCase() + text.slice(1);
+      return `<p class="tr-line${l.open ? ' is-open' : ''}${who.key === 'other' ? ' is-other' : ''}" data-from="${l.from}" data-to="${l.to}">${head}${esc(text)}</p>`;
+    }).join('') || `<p class="tr-empty">${tr.error ? esc(`No translation right now: ${tr.error}.`)
+      : S.rec ? 'The translation follows the words by a few seconds.'
+        : S.health && !S.health.llm_available ? 'The translation is not available on this server right now; the Spanish transcript is.'
+          : 'The English translation of what is said appears here.'}</p>`;
+    el.trStatus.textContent = lines.length && tr.error ? 'Paused' : '';
+    el.trStatus.title = tr.error || '';
+    if (S.rec && atEnd) el.trBody.scrollTop = el.trBody.scrollHeight;
+  }
+
+  // A line of the translation was pressed: show its words in the transcript.
+  function showWords(line) {
+    const from = +line.dataset.from; const to = +line.dataset.to;
+    let first = null;
+    el.toks.querySelectorAll('.tok[data-i]').forEach((t) => {
+      const r = S.s.recs[+t.dataset.i];
+      const hit = !!r && r.ui.kind === 'word' && r.ui.rid >= from && r.ui.rid <= to;
+      t.classList.remove('is-flash');
+      if (hit) { void t.offsetWidth; t.classList.add('is-flash'); first = first || t; }
+    });
+    if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 
   // ── transcript ─────────────────────────────────────────────────
@@ -84,7 +172,8 @@
       el.toks.innerHTML = S.rec && S.rec.started
         ? '<p class="toks-empty"><span class="listening"><i></i><i></i><i></i></span>Listening…</p>'
         : S.rec ? '<p class="toks-empty">Opening the microphone…</p>'
-          : '<p class="toks-empty">Nothing recorded yet. Talk for a minute about your day, or describe a picture; two people can talk and each is told apart.</p>';
+          : `<p class="toks-empty">${S.es ? 'Nothing recorded yet. Speak Spanish for a minute: tell about your day, or describe a picture. Two people can talk and each is told apart.'
+            : 'Nothing recorded yet. Talk for a minute about your day, or describe a picture; two people can talk and each is told apart.'}</p>`;
     } else {
       const o = { seen: S.seen, labSeen: S.labSeen, waiting: !!S.rec, flow: true };
       // The newest words stay in view while recording, unless the reader has scrolled back.
@@ -166,6 +255,11 @@
       t.classList.toggle('is-now', !!(r && S.play.t > 0 && S.play.t >= r.t_start && S.play.t <= r.t_end));
     });
     el.waveT.textContent = `${tclock(S.play.t)} / ${tclock(S.s.dur || 0)}`;
+    // the line of the translation being played
+    const now = S.play.t > 0 ? S.s.recs.find((r) => r.ui.kind === 'word' && S.play.t >= r.t_start && S.play.t <= r.t_end) : null;
+    el.trBody.querySelectorAll('.tr-line').forEach((p) => {
+      p.classList.toggle('is-now', !!now && now.ui.rid >= +p.dataset.from && now.ui.rid <= +p.dataset.to);
+    });
   }
   function stopPlay(reset = true) {
     S.play.on = false;
@@ -234,7 +328,7 @@
     if (!s.dur && s.audio) s.dur = s.audio.chunks.reduce((a, c) => a + c.length, 0) / s.audio.rate;
     S.rec = null;
     S.client.release();
-    renderRec(); renderTokens(); drawWave(); setPlayIcon();
+    renderRec(); renderTokens(); renderLines(); drawWave(); setPlayIcon();
     ask();
   }
 
@@ -244,28 +338,40 @@
     if (!now.ok) { toast(now.why); ask(); return; }
     stopPlay(); closePop();
     S.s = SC.newItem();
+    S.s.tr = noLines();
+    S.s.language = S.es ? 'es' : 'en';
     S.seen = new Set(); S.labSeen = new Set();
     const s = S.s;
+    el.toks.lang = s.language;
     const rec = { t0: 0, started: false, stopping: false, partialWords: [], env: [] };
     S.rec = rec;
-    renderRec(); renderTokens(); drawWave();
+    renderRec(); renderTokens(); renderLines(); drawWave();
     const client = S.client || (S.client = new window.PPA_LIVE.LiveClient());
     const mine = () => S.rec === rec;
-    const refresh = () => { if (mine()) renderTokens(); };
+    const refresh = () => { if (!mine()) return; renderTokens(); if (s.tr.closed.length || s.tr.open.length) renderLines(); };
     try {
-      await client.begin(ITEM, {
+      await client.begin(S.es ? { ...ITEM, language: 'es', translate: 'en' } : ITEM, {
         rec(r) { s.recs.push(r); rec.partialWords = []; refresh(); },
         update: refresh,
         insert(after, r) { s.recs.splice(s.recs.findIndex((x) => x.ui.rid === after) + 1, 0, r); refresh(); },
         partial(words) { rec.partialWords = words; refresh(); },
+        translation(m) {
+          if (!mine()) return;
+          s.tr.closed.push(...(m.closed || []));
+          s.tr.open = m.open || [];
+          s.tr.error = m.error || null;
+          renderLines();
+        },
         end(m, audio) {
           if (!mine()) return;
+          s.tr.closed.push(...s.tr.open);     // the last lines are final now
+          s.tr.open = [];
           settle(audio, m.dur);
           if (m.reason === 'max') toast(`Stopped: a recording is up to ${span(maxSecs() || Math.round(m.dur))} long.`);
           else if (m.llm && m.llm.skipped) toast('The word errors were not marked this time; the sound errors were.');
           else if (m.speakers === null && m.dur > 5) toast('The voices could not be told apart: every word is shown as one speaker’s.');
         },
-        busy(msg) { if (!mine()) return; S.rec = null; client.release(); renderRec(); renderTokens(); toast(msg); ask(); },
+        busy(msg) { if (!mine()) return; S.rec = null; client.release(); renderRec(); renderTokens(); renderLines(); toast(msg); ask(); },
         lost() { if (!mine()) return; settle(client.capture, 0); toast('The connection to the server was lost. What was heard so far is kept.'); },
         error(msg) { if (mine()) toast(msg); },
       });
@@ -325,6 +431,8 @@
     if (S.pop === tok) closePop(); else openPop(tok);
   });
   el.pop.addEventListener('click', (e) => { if (e.target.closest('[data-act="close-pop"]')) closePop(); });
+  el.langBtn.addEventListener('click', () => setSpanish(!S.es));
+  el.trBody.addEventListener('click', (e) => { const p = e.target.closest('.tr-line'); if (p) showWords(p); });
   document.addEventListener('click', (e) => { if (S.pop && !e.target.closest('.pop, .tok')) closePop(); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closePop();
@@ -335,6 +443,6 @@
   // Leaving with a recording running: the server drops it.
   addEventListener('pagehide', () => { if (S.rec && S.client) S.client.cancel(); });
 
-  setPlayIcon(); renderRec(); renderTokens();
+  setPlayIcon(); renderRec(); renderTokens(); renderLines();
   ask();
 })();

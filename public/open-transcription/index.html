@@ -20,9 +20,13 @@
   <header class="open-head">
     <div>
       <h1>Open transcription</h1>
-      <p class="open-lede">Press record and talk. The words appear as they are spoken, and the sound errors and word errors of the person who talks most are marked. Anyone else is shown in grey.</p>
+      <p class="open-lede" id="lede">Press record and talk. The words appear as they are spoken, and the sound errors and word errors of the person who talks most are marked. Anyone else is shown in grey.</p>
     </div>
-    <span class="demo" id="state" role="status">…</span>
+    <div class="open-head-r">
+      <!-- Spanish mode: Spanish speech, the same marks, and its English translation under the transcript. -->
+      <button class="open-lang" id="langBtn" aria-pressed="false" title="Spanish mode: speak Spanish, with a live English translation" hidden>Español</button>
+      <span class="demo" id="state" role="status">…</span>
+    </div>
   </header>
 
   <section class="card tx open-tx" aria-label="Transcript">
@@ -38,6 +42,14 @@
       <canvas id="wave" aria-label="The recording. Click to move through it."></canvas>
       <span class="wave-t" id="waveT"></span>
     </div>
+  </section>
+
+  <section class="card open-tr" id="trCard" aria-label="English translation" hidden>
+    <div class="card-head">
+      <h2 class="card-title">English translation</h2>
+      <span class="open-tr-status" id="trStatus" aria-live="polite"></span>
+    </div>
+    <div class="open-tr-body" id="trBody"></div>
   </section>
 
   <footer class="open-foot">
