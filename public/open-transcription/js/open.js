@@ -34,14 +34,10 @@
   // A recording's translation: lines that will not change, and the last ones, which still do.
   const noLines = () => ({ closed: [], open: [], error: null });
   S.s.tr = noLines();
-  const el = { state: $('#state'), toks: $('#toks'), stats: $('#stats'), status: $('#txStatus'), note: $('#note'),
+  const el = { toks: $('#toks'), stats: $('#stats'), status: $('#txStatus'),
     recBtn: $('#recBtn'), recT: $('#recT'), waveRow: $('#waveRow'), wave: $('#wave'), waveT: $('#waveT'),
     playBtn: $('#playBtn'), pop: $('#pop'), box: $('#toks').parentElement, lede: $('#lede'), langBtn: $('#langBtn'),
     trCard: $('#trCard'), trBody: $('#trBody'), trStatus: $('#trStatus') };
-  const LEDE = {
-    en: el.lede.textContent,
-    es: 'Spanish mode: press record and speak Spanish. The words appear as they are spoken, with the sound errors and word errors of the person who talks most marked, and the English translation follows below.',
-  };
 
   // ── the server ─────────────────────────────────────────────────
   // What the page can do right now, from /health: { ok, text (the badge), why (shown when record is pressed) }.
@@ -69,21 +65,10 @@
   // Asked again while the page is in view and idle, so the badge is true when record is pressed.
   setInterval(() => { if (!document.hidden && !S.rec) ask(); }, 15000);
 
+  // The page shows no status of its own: the record button is what there is to press, and pressing it says why
+  // when the server cannot record. The state is kept on <body> for the tests (lab/open_test.mjs).
   function renderState() {
-    const now = server();
-    el.state.textContent = S.rec ? (S.rec.stopping ? 'Finishing' : 'Recording') : now.text;
-    el.state.classList.toggle('is-live', !!S.rec && !S.rec.stopping);
-    el.state.classList.toggle('is-off', !S.rec && !now.ok);
-    el.state.title = S.rec ? '' : now.why || '';
-    const h = S.health;
-    const max = maxSecs();
-    el.note.innerHTML = [
-      'A research demo, not a medical device.',
-      'The sound goes to our server to be written down and is not kept.',
-      h && h.llm_available ? `The words, not the sound, are sent to OpenAI to be marked${S.es ? ' and translated' : ''}.` : '',
-      max ? `A recording is up to ${span(max)} long.` : '',
-      'Record only people who have agreed to it.',
-    ].filter(Boolean).map(esc).join(' ');
+    document.body.dataset.state = S.rec ? (S.rec.stopping ? 'finishing' : 'recording') : server().text.toLowerCase();
     renderMode();
   }
 
@@ -95,7 +80,7 @@
     el.langBtn.hidden = !canSpanish() && !S.es;
     el.langBtn.setAttribute('aria-pressed', String(S.es));
     el.langBtn.disabled = !!S.rec || !canSpanish();
-    el.lede.textContent = LEDE[S.es ? 'es' : 'en'];
+    el.lede.textContent = `Press record and talk.${el.langBtn.hidden ? '' : ' Español for Spanish mode.'}`;
     const tr = S.s.tr;
     el.trCard.hidden = !(S.es || tr.closed.length || tr.open.length);
   }
