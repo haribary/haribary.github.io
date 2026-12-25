@@ -34,6 +34,9 @@
     return out;
   }
 
+  // A label the labeller is not sure of (ui.unsure), until the clinician has decided on it.
+  const isUnsure = (s, r, i, lab) => !!(lab && r.ui.unsure && !s.review[rkey(r, i)]);
+
   function spanJoin(s, i, lab) {
     const r = s.recs[i];
     const same = (j) => j >= 0 && j < s.recs.length && s.recs[j].ui.span === r.ui.span && labelOf(s.recs[j], j, s) === lab;
@@ -79,10 +82,12 @@
     if (u.kind === 'ghost') cls += ' tok-ghost';
     if (u.note && (u.noteBranch === 'sem' ? u.stage.sem : u.stage.phon)) cls += ' is-note';
     if (lab && s.review[rkey(r, i)]) cls += ' is-reviewed';
+    const unsure = isUnsure(s, r, i, lab);
+    if (unsure) cls += ' is-unsure';
     if (!u.stage.sem && o.waiting) cls += ' wait-sem';
     // Phonemic dysfluencies in word form (server/analysis/spell.py): a restart ASR wrote as a word reads as the start it
     // matched ("on" heard /hɪ/ before "his": "hi-"); a phonemic error reads as heard, changed sounds marked.
-    const e = V.eventOf(r);
+    const e = { ...V.eventOf(r), unsure };
     const word = u.kind === 'ghost' ? r.target_word : V.wordOf(e);
     const form = u.kind === 'word' ? V.shownForm(e) : null;
     const wordHTML = form ? V.formHTML(form, esc) : esc(word);
@@ -93,7 +98,7 @@
       // Demo data marks phrase-level notes word by word, without a span: a run of the same one is one phrase.
       const prev = i > 0 ? s.recs[i - 1].ui : null;
       const sameSpan = prev && (u.span ? prev.span === u.span : PHRASE_NOTES.has(u.note) && prev.note === u.note);
-      const tag = sameSpan ? '' : lab ? tagOf(lab) : noteOn ? tagOf(u.note) : '';
+      const tag = sameSpan ? '' : lab ? tagOf(lab) + (unsure ? '?' : '') : noteOn ? tagOf(u.note) : '';
       if (noteOn && !lab) cls += ` note-${branchOf(u.note)}`;
       if (u.note === 'filler') cls += ' is-filler';
       const members = u.span ? spanMembers(s, i) : [i];
@@ -141,7 +146,7 @@
         <dl class="pop-meta"><div><dt>Time</dt><dd>${f1(r.t_start)}–${f1(r.t_end)} s</dd></div><div><dt>Source</dt><dd>Dysfluent-WFST</dd></div></dl>`;
     }
 
-    const kindName = lab ? LABELS[lab].name : u.note ? NOTES[u.note] : 'No label';
+    const kindName = lab ? (isUnsure(s, r, i, lab) ? `Possible ${LABELS[lab].name.toLowerCase()}` : LABELS[lab].name) : u.note ? NOTES[u.note] : 'No label';
     const branch = lab ? LABELS[lab].branch : null;
     let body = '';
     if (lab && u.kind === 'ghost') {
@@ -166,7 +171,7 @@
     if (ev) body += `<p class="pop-ev">${esc(ev)}</p>`;
     body += `<dl class="pop-meta">
       <div><dt>Time</dt><dd>${f1(t0)}–${f1(t1)} s</dd></div>
-      <div><dt>Source</dt><dd>${lab ? (branch === 'phon' ? 'Dysfluent-WFST' : 'Semantic LLM') : u.note ? (u.noteBranch === 'sem' ? 'Semantic LLM' : 'Dysfluent-WFST') : 'ASR'}</dd></div>
+      <div><dt>Source</dt><dd>${lab && u.source === 'Dictionary' ? 'Dictionary' : lab ? (branch === 'phon' ? 'Dysfluent-WFST' : 'Semantic LLM') : u.note ? (u.noteBranch === 'sem' ? 'Semantic LLM' : 'Dysfluent-WFST') : 'ASR'}</dd></div>
       <div><dt>Confidence</dt><dd>${Math.round((head.confidence || r.confidence) * 100)}%</dd></div>
     </dl>`;
 

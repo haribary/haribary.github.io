@@ -357,6 +357,10 @@ button { cursor: pointer; }
 .tok.is-sem .tw, .tok.is-sem .tp { background: var(--sem-wash); color: var(--sem-ink); }
 .tok.is-reviewed.is-phon .tw, .tok.is-reviewed.is-phon .tp { background: var(--phon-solid); color: var(--on-phon-solid); }
 .tok.is-reviewed.is-sem .tw, .tok.is-reviewed.is-sem .tp { background: var(--sem-solid); color: var(--on-sem-solid); }
+/* An error the labeller is not sure of, until the clinician decides: dashed, not filled */
+.tok.is-unsure.is-phon .tw, .is-flow .tok.is-unsure.is-phon .tw { background: repeating-linear-gradient(90deg, var(--phon-solid) 0 4px, transparent 4px 7px) bottom / 100% 2px no-repeat; box-shadow: none; }
+.tok.is-unsure.is-sem .tw, .is-flow .tok.is-unsure.is-sem .tw { background: repeating-linear-gradient(90deg, var(--sem-solid) 0 4px, transparent 4px 7px) bottom / 100% 2px no-repeat; box-shadow: none; }
+.tok.is-unsure .tp { background: none; }
 .tok.join-r { padding-right: 0; }
 .tok.join-l { padding-left: 0; }
 .tok.join-r .tw, .tok.join-r .tp { border-top-right-radius: 0; border-bottom-right-radius: 0; }

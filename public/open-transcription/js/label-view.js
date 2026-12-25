@@ -4,7 +4,7 @@
    - the word as heard: a phonemic error shows the letters the phone model heard, each changed sound marked with
      its lvsim type (SUB, DEL, INS, PRO), and a restart before a word (REP) is a token of its own;
    - the caption under a word: the label's plain name ("wrong word", "revision"), in its branch's colour, written
-     once under the first word of a stretch;
+     once under the first word of a stretch; an error the labeller is not sure of (unsure) ends in "?";
    - the hover: one line per label, the same shape for every type, filled from the record's fields only:
      Name: what was said [for the target] · what ASR wrote. Sound counts and evidence are in the Dev tab.
    Works on saved events (scripts/demo_clips.py); the console adapts its records with eventOf. */
@@ -23,11 +23,14 @@
       tag: SET.branches[l.branch].tag, text: l.name.toLowerCase(), kind, evidence, via };
   }
 
+  const possible = (name) => `Possible ${name.toLowerCase()}`;
+  const maybe = (l, e) => (e.unsure ? { ...l, name: possible(l.name), text: `${l.text}?`, unsure: true } : l);
+
   // Every label on one event: [{id, name, def, tag, branch, kind: 'error' | 'dys', evidence, via}]. Labels outside
   // the set (off_task, from runs before it) are not shown.
   function labelsOf(e) {
     const out = [];
-    if (e.error && e.error !== 'none' && LABEL(e.error) && LABEL(e.error).kind === 'error') out.push(entry(e.error, 'error', e.evidence));
+    if (e.error && e.error !== 'none' && LABEL(e.error) && LABEL(e.error).kind === 'error') out.push(maybe(entry(e.error, 'error', e.evidence), e));
     if (e.note && LABEL(e.note)) out.push(entry(e.note, 'dys', e.error === 'none' ? e.evidence : ''));
     for (const d of e.dys || []) {
       if (!['prolongation', 'part_word_repetition'].includes(d) || (d === 'part_word_repetition' && e.note === 'fragment')) continue;
@@ -69,7 +72,7 @@
 
   function line(id, v) {
     const l = LABEL(id);
-    return `${l.name}: ${fill(l.hover, v)}` + (v.asr ? ` · ${v.asrName || 'ASR'} “${v.asr}”` : '');
+    return `${v.unsure ? possible(l.name) : l.name}: ${fill(l.hover, v)}` + (v.asr ? ` · ${v.asrName || 'ASR'} “${v.asr}”` : '');
   }
   // Which recogniser wrote a word: a pipeline tab's events carry src (pipeline/check.py); others are plain ASR.
   const ASR_NAME = { qwen: 'Qwen', both: 'Qwen', crisper: 'CrisperWhisper' };
@@ -84,7 +87,7 @@
     const f = shownForm(e);
     const said = ctx.phrase || wordOf(e);
     return line(lid, {
-      said, target: e.target, next: ctx.next,
+      said, target: e.target, next: ctx.next, unsure: err && e.unsure,
       ops: lid === 'prolongation' && e.held ? `PRO ${e.held.phone} ${(+e.held.duration).toFixed(1)} s`
         : f && (err || lid === 'prolongation') ? opsOf(f) || 'no sound changes heard' : '',
       src: err ? srcOf(e) : '',
@@ -105,7 +108,8 @@
     return form.map((s) => (s[1] === 'ok' ? esc(s[0]) : `<${s[1] === 'del' ? 's' : 'b'} class="ph ${s[1]}">${esc(s[0])}</${s[1] === 'del' ? 's' : 'b'}>`)).join('');
   }
 
-  const spanKey = (e, l) => (e.span && PHRASE.has(l.id) ? `${e.span}:${l.name}` : null);
+  // A wrong word on a span of its own is one word said as two ("bag pack"); in a dropped try, the span is the try's.
+  const spanKey = (e, l) => (e.span && (PHRASE.has(l.id) || (l.kind === 'error' && !e.note)) ? `${e.span}:${l.name}` : null);
   // What to write under each word: [{text, lead}] per event. A single word's own label is always written. A
   // stretch is named once, under its first word that has no label of its own ("book not": "wrong word" under
   // book, "revision" under not); `lead` marks that word when the stretch goes on after it, so the name may run
@@ -155,7 +159,7 @@
   const eventOf = (r) => ({
     kind: r.ui.kind, word: r.ui.display || '', t: r.t_start, end: r.t_end, note: r.ui.note, error: r.error_type,
     evidence: r.evidence, target: r.target_word, confidence: r.confidence, span: r.ui.span, restart: r.ui.restart,
-    spelled: r.ui.spelled, form: r.ui.form, held: r.ui.held, dys: (r.dysfluency || []).map((d) => d.type),
+    spelled: r.ui.spelled, form: r.ui.form, held: r.ui.held, unsure: r.ui.unsure, dys: (r.dysfluency || []).map((d) => d.type),
   });
 
   window.PPA_LABEL_VIEW = {
